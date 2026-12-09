@@ -8580,4 +8580,47 @@ binaries:
         let diagnostics = validate_profile_set(&[("invalid.yaml".to_string(), invalid)]);
         assert!(diagnostics.iter().any(|d| d.field == "files.content"));
     }
+
+    #[test]
+    fn salesforce_example_pins_one_org_and_keeps_the_token_endpoint_gateway_only() {
+        let yaml = include_str!("../../../examples/salesforce-provider/salesforce.yaml")
+            .replace("MYDOMAIN.my.salesforce.com", "acme.my.salesforce.com");
+        let profile = parse_profile_yaml(&yaml).expect("example profile parses");
+        let diagnostics = validate_profile_set(&[("salesforce.yaml".to_string(), profile.clone())]);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+        let credential = &profile.credentials[0];
+        assert_eq!(credential.env_vars, vec!["SF_ACCESS_TOKEN".to_string()]);
+        assert_eq!(credential.auth_style, "bearer");
+        let refresh = credential.refresh.as_ref().expect("gateway refresh");
+        assert_eq!(
+            refresh.strategy,
+            super::ProviderCredentialRefreshStrategy::Oauth2ClientCredentials
+        );
+        assert_eq!(
+            refresh.token_url,
+            "https://acme.my.salesforce.com/services/oauth2/token"
+        );
+
+        assert_eq!(profile.endpoints.len(), 1, "one org per profile");
+        let endpoint = &profile.endpoints[0];
+        assert_eq!(endpoint.host, "acme.my.salesforce.com");
+        assert!(!endpoint.host.contains('*'));
+        let denied = endpoint
+            .deny_rules
+            .as_ref()
+            .expect("deny rules")
+            .iter()
+            .map(|rule| rule.path.as_str())
+            .collect::<Vec<_>>();
+        assert!(denied.contains(&"/services/oauth2/token"));
+        assert!(denied.contains(&"/services/oauth2/revoke"));
+
+        let binaries = profile
+            .binaries
+            .iter()
+            .map(|binary| binary.path.as_str())
+            .collect::<Vec<_>>();
+        assert!(binaries.contains(&"/usr/local/bin/node"));
+    }
 }
